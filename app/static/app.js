@@ -77,6 +77,7 @@ async function reanalyze() {
 const COLOURS = ["#ffd23f", "#4fd1ff", "#ff7aa8", "#8cff6b", "#c39bff", "#ffa14f"];
 const ignored = new Set();   // ids of birds the user chose to ignore
 const expanded = new Set();  // ids of birds whose medium/low suggestions are shown
+const custom = new Map();    // bird id -> tags the user typed in for that bird
 const colour = (id) => COLOURS[(id - 1) % COLOURS.length];
 
 function render(img) {
@@ -85,6 +86,7 @@ function render(img) {
   selected.clear();
   ignored.clear();
   expanded.clear();
+  if (!samePicture) custom.clear();
   $("preview").onerror = null;
   if (!samePicture || !$("preview").src) viewer.load(img);
   $("filename").textContent = img.name;
@@ -96,7 +98,7 @@ function render(img) {
     verdict.hidden = true;
     showError(img.analysis_error, true);
   } else if (a) {
-    const n = a.birds.length;
+    const n = a.birds.reduce((sum, b) => sum + (b.count || 1), 0);
     verdict.hidden = false;
     verdict.className = "verdict" + (n ? "" : " none");
     verdict.innerHTML = "";
@@ -116,6 +118,23 @@ function render(img) {
 
 function savedSet() {
   return new Set((current?.tags || []).map((t) => t.toLowerCase()));
+}
+
+// Bird count saved with a tag (in the image caption); 1 when none was saved.
+function savedCount(tag) {
+  const counts = current?.counts || {};
+  const k = Object.keys(counts).find((n) => n.toLowerCase() === tag.toLowerCase());
+  return k ? counts[k] : 1;
+}
+
+// Saved, with this bird's (or group's) count: nothing left to save for this row.
+// (When several detections list the tag, their counts were added up, so only "saved" is checked.)
+function isSavedFor(b, tag) {
+  const k = tag.toLowerCase();
+  if (!savedSet().has(k)) return false;
+  const sharing = (current?.analysis?.birds || []).filter((o) => !ignored.has(o.id)
+    && (o.tags.some((s) => s.tag.toLowerCase() === k) || (custom.get(o.id) || []).some((t) => t.toLowerCase() === k)));
+  return sharing.length > 1 || savedCount(tag) === (b.count || 1);
 }
 
 const selKey = (birdId, tag) => `${birdId}|${tag.toLowerCase()}`;
@@ -146,7 +165,7 @@ function renderBoxes() {
       left: `${b.box.x * 100}%`, top: `${b.box.y * 100}%`,
       width: `${b.box.w * 100}%`, height: `${b.box.h * 100}%`,
     });
-    el.title = `Bird ${b.id}: ${b.tags[0]?.tag || ""} (click to ${ignored.has(b.id) ? "include" : "ignore"})`;
+    el.title = `${(b.count || 1) > 1 ? `Group ${b.id} (${b.count} birds)` : `Bird ${b.id}`}: ${b.tags[0]?.tag || ""} (click to ${ignored.has(b.id) ? "include" : "ignore"})`;
     const num = document.createElement("span");
     num.className = "num";
     num.append(Object.assign(document.createElement("span"), { className: "n", textContent: b.id }));
@@ -178,7 +197,8 @@ function renderBirds() {
     head.className = "bird-head";
     const num = document.createElement("span");
     num.className = "num";
-    num.textContent = birds.length > 1 || b.box ? `Bird ${b.id}` : "Bird";
+    const word = (b.count || 1) > 1 ? "Group" : "Bird";
+    num.textContent = birds.length > 1 || b.box ? `${word} ${b.id}` : word;
     const label = document.createElement("span");
     label.className = "label";
     label.textContent = isIgnored ? "Ignored" : b.label;
@@ -187,8 +207,8 @@ function renderBirds() {
     cb.type = "checkbox";
     cb.checked = !isIgnored;
     cb.addEventListener("change", () => toggleBird(b.id, cb.checked));
-    toggle.append(cb, document.createTextNode("Tag this bird"));
-    head.append(num, label, toggle);
+    toggle.append(cb, document.createTextNode((b.count || 1) > 1 ? "Tag this group" : "Tag this bird"));
+    head.append(num, label, countControl(b), toggle);
     card.append(head);
 
     const ul = document.createElement("ul");
@@ -202,10 +222,12 @@ function renderBirds() {
     const pinned = (s) => s.confidence === "high" || s === best
       || saved.has(s.tag.toLowerCase()) || selected.has(selKey(b.id, s.tag));
     const collapsible = b.tags.filter((s) => !pinned(s));
-    for (const s of b.tags) {
-      if (!isOpen && !pinned(s)) continue;
+    const own = (custom.get(b.id) || []).map((t) => ({ tag: t, confidence: "yours", reason: "Added by you", custom: true }));
+    for (const s of [...b.tags, ...own]) {
+      if (!isOpen && !s.custom && !pinned(s)) continue;
       const key = selKey(b.id, s.tag);
-      const isSaved = saved.has(s.tag.toLowerCase());
+      const isSaved = isSavedFor(b, s.tag);
+      const countChanged = !isSaved && saved.has(s.tag.toLowerCase());
       const li = document.createElement("li");
       li.className = (isSaved ? "saved" : "") + (selected.has(key) ? " checked" : "");
       const row = document.createElement("label");
@@ -222,14 +244,29 @@ function renderBirds() {
       name.className = "tag";
       name.textContent = s.tag;
       const pill = document.createElement("span");
-      pill.className = "pill " + (isSaved ? "done" : s.confidence);
-      pill.textContent = isSaved ? "saved" : s.confidence;
-      if (isSaved) pill.title = `${s.confidence} confidence`;
+      pill.className = "pill " + (isSaved ? "done" : countChanged ? "changed" : s.confidence);
+      pill.textContent = isSaved ? "saved" : countChanged ? `saved as ${savedCount(s.tag)}` : s.custom ? "your tag" : s.confidence;
+      if (countChanged) pill.title = "Saved with a different count: tick and save to update it";
+      else if (isSaved && !s.custom) pill.title = `${s.confidence} confidence`;
       const reason = document.createElement("span");
       reason.className = "reason";
       reason.textContent = s.reason;
       row.append(tcb, name, pill, reason);
       li.append(row);
+      if (s.custom && !isSaved) {
+        li.classList.add("custom");
+        const rm = document.createElement("button");
+        rm.type = "button";
+        rm.className = "remove-custom";
+        rm.setAttribute("aria-label", `Remove your tag ${s.tag}`);
+        rm.textContent = "×";
+        rm.addEventListener("click", () => {
+          custom.set(b.id, (custom.get(b.id) || []).filter((t) => t !== s.tag));
+          selected.delete(key);
+          renderBirds();
+        });
+        li.append(rm);
+      }
       ul.append(li);
     }
     card.append(ul);
@@ -252,21 +289,88 @@ function renderBirds() {
       });
       card.append(more);
     }
+    card.append(customForm(b));
     box.append(card);
   }
   renderBoxes();
   updateSaveButton();
 }
 
-function selectedTags() {
+// "Your own tag" box: a tag typed in for this bird, ticked in place of the suggestions.
+function customForm(b) {
+  const form = document.createElement("form");
+  form.className = "custom-tag";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.maxLength = 64;
+  input.placeholder = "Not right? Type your own tag";
+  input.setAttribute("aria-label", `Your own tag for bird ${b.id}`);
+  const add = document.createElement("button");
+  add.type = "submit";
+  add.className = "secondary narrow";
+  add.textContent = "Add";
+  form.append(input, add);
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const tag = input.value.replace(/\s+/g, " ").trim();
+    if (!tag) return;
+    // Your tag overrides the suggestions: untick them (they can be ticked again).
+    for (const s of b.tags) selected.delete(selKey(b.id, s.tag));
+    const match = b.tags.find((s) => s.tag.toLowerCase() === tag.toLowerCase());
+    if (!match) {
+      const list = custom.get(b.id) || [];
+      if (!list.some((t) => t.toLowerCase() === tag.toLowerCase())) custom.set(b.id, [...list, tag]);
+    }
+    if (!isSavedFor(b, tag)) selected.add(selKey(b.id, match ? match.tag : tag));
+    renderBirds();
+    document.querySelector(`.bird-card[data-bird="${b.id}"] .custom-tag input`)?.focus();
+  });
+  return form;
+}
+
+// Number box in a bird card's header: how many birds this detection covers.
+function countControl(b) {
+  const wrap = document.createElement("span");
+  wrap.className = "count";
+  const input = document.createElement("input");
+  input.type = "number";
+  input.min = "1";
+  input.max = "9999";
+  input.inputMode = "numeric";
+  input.value = b.count || 1;
+  input.setAttribute("aria-label", `Number of birds in detection ${b.id}`);
+  input.title = "How many birds this is";
+  input.addEventListener("change", () => {
+    const n = Math.min(Math.max(parseInt(input.value, 10) || 1, 1), 9999);
+    if (n === (b.count || 1)) { input.value = n; return; }
+    b.count = n;
+    // A changed count needs saving again: tick this bird's saved tags so the Save button updates them.
+    for (const s of b.tags) if (savedSet().has(s.tag.toLowerCase()) && !isSavedFor(b, s.tag)) selected.add(selKey(b.id, s.tag));
+    for (const t of custom.get(b.id) || []) if (savedSet().has(t.toLowerCase()) && !isSavedFor(b, t)) selected.add(selKey(b.id, t));
+    renderBirds();
+    renderBoxes();
+    document.querySelector(`.bird-card[data-bird="${b.id}"] .count input`)?.focus();
+  });
+  wrap.append(document.createTextNode("×"), input);
+  return wrap;
+}
+
+// Ticked tags, each with the number of birds it names (summed over the birds that ticked it).
+function selectedCounts() {
   const out = new Map();
   for (const b of current?.analysis?.birds || []) {
     if (ignored.has(b.id)) continue;
-    for (const s of b.tags) {
-      if (selected.has(selKey(b.id, s.tag))) out.set(s.tag.toLowerCase(), s.tag);
+    for (const t of [...b.tags.map((s) => s.tag), ...(custom.get(b.id) || [])]) {
+      if (!selected.has(selKey(b.id, t))) continue;
+      const prev = out.get(t.toLowerCase());
+      out.set(t.toLowerCase(), { tag: prev?.tag || t, count: (prev?.count || 0) + (b.count || 1) });
     }
   }
   return [...out.values()];
+}
+
+function selectedTags() {
+  return selectedCounts().map((x) => x.tag);
 }
 
 function updateSaveButton() {
@@ -303,6 +407,8 @@ function renderSaved() {
     const chip = document.createElement("span");
     chip.className = "chip";
     chip.append(document.createTextNode(t));
+    const n = savedCount(t);
+    if (n > 1) chip.append(Object.assign(document.createElement("span"), { className: "chip-count", textContent: `×${n}` }));
     const x = document.createElement("button");
     x.type = "button";
     x.setAttribute("aria-label", `Remove tag ${t}`);
@@ -348,11 +454,12 @@ function link(href, text, style) {
 // ------------------------------------------------------------ saving
 
 $("save").addEventListener("click", () => {
-  const add = selectedTags();
+  const add = selectedCounts();
   const merged = [...current.tags];
   const have = savedSet();
-  for (const t of add) if (!have.has(t.toLowerCase())) merged.push(t);
-  saveTags(merged, `Saved ${add.length} tag${add.length > 1 ? "s" : ""} to the image`);
+  for (const { tag } of add) if (!have.has(tag.toLowerCase())) merged.push(tag);
+  const counts = Object.fromEntries(add.map(({ tag, count }) => [tag, count]));
+  saveTags(merged, `Saved ${add.length} tag${add.length > 1 ? "s" : ""} to the image`, counts);
 });
 
 $("select-high").addEventListener("click", () => {
@@ -360,7 +467,7 @@ $("select-high").addEventListener("click", () => {
   for (const b of current?.analysis?.birds || []) {
     if (ignored.has(b.id)) continue;
     for (const s of b.tags) {
-      if (s.confidence === "high" && !saved.has(s.tag.toLowerCase())) selected.add(selKey(b.id, s.tag));
+      if (s.confidence === "high" && !isSavedFor(b, s.tag)) selected.add(selKey(b.id, s.tag));
     }
   }
   renderBirds();
@@ -368,13 +475,13 @@ $("select-high").addEventListener("click", () => {
 
 $("reanalyze").addEventListener("click", reanalyze);
 
-async function saveTags(tags, message) {
+async function saveTags(tags, message, counts) {
   $("save").disabled = true;
   try {
     const res = await fetch(`/api/images/${current.id}/tags`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tags }),
+      body: JSON.stringify(counts ? { tags, counts } : { tags }),
     });
     const data = await res.json();
     if (!res.ok) {

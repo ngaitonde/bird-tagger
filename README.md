@@ -19,6 +19,11 @@ digiKam, darktable, Photo Mechanic, …):
 
 Keywords already in the file are kept.
 
+Several birds of one species together are found as one group with a count you can change
+(e.g. 10 Wood Sandpipers). The keyword stays plain (`Wood Sandpiper`); the count goes in
+the caption (XMP `dc:description`, plus IPTC `Caption-Abstract`) as one line,
+`Birds: 10 Wood Sandpiper`. Any other caption text is kept.
+
 ## Opening links and Nextcloud folders
 
 Paste a link to open it:

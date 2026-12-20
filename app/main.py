@@ -136,6 +136,7 @@ def _public(image_id: str, d: Path, meta: dict) -> dict:
         "analysis": _analysis(meta),
         "analysis_error": meta.get("analysis_error"),
         "tags": imaging.read_tags(original),
+        "counts": imaging.parse_counts(imaging.read_caption(original)),
         "source": {
             "kind": src["kind"],
             "host": urlsplit(src["url"]).netloc,
@@ -157,6 +158,8 @@ def _analysis(meta: dict) -> dict | None:
         tags = a.get("tags", [])
         a = {"summary": a.get("summary", ""), "outdated": True,
              "birds": [{"id": 1, "label": "", "box": None, "tags": tags}] if tags else []}
+    for b in (a or {}).get("birds", []):
+        b.setdefault("count", 1)
     return a
 
 
@@ -472,16 +475,35 @@ def get_image(request: Request, image_id: str):
 
 class TagsIn(BaseModel):
     tags: list[str] = Field(max_length=200)
+    # Bird counts for some of the tags, e.g. {"Wood Sandpiper": 10}; kept in the caption.
+    counts: dict[str, int] | None = Field(default=None, max_length=200)
 
 
-def _save_tags(sid: str, d: Path, meta: dict, tags: list[str]) -> dict:
+def _caption_for(path: Path, tags: list[str], counts: dict[str, int] | None) -> str | None:
+    """The new caption: earlier counts updated with `counts`, kept only for tags still
+    on the image. None when the caption doesn't need to change."""
+    old = imaging.read_caption(path)
+    merged = {k.lower(): (k, n) for k, n in imaging.parse_counts(old).items()}
+    for k, n in (counts or {}).items():
+        k = " ".join(k.split())[:64]
+        if k:
+            merged[k.lower()] = (k, min(max(int(n), 1), 9999))
+    wanted = {t.lower(): t for t in tags}
+    # A single bird needs no count: only groups go in the caption.
+    final = {wanted[key]: n for key, (_, n) in merged.items() if key in wanted and n > 1}
+    new = imaging.caption_with_counts(old, final)
+    return None if new == old.strip() else new
+
+
+def _save_tags(sid: str, d: Path, meta: dict, tags: list[str], counts: dict[str, int] | None = None) -> dict:
     """Write tags into the local copy; for Nextcloud files, save the result back there."""
     local = d / meta["file"]
+    caption = _caption_for(local, tags, counts)
     src = meta.get("remote")
     if not src or src["kind"] not in REMOTE_KINDS:
-        return {**imaging.write_tags(local, tags), "saved_to": "local"}
+        return {**imaging.write_tags(local, tags, caption), "saved_to": "local"}
     if not src.get("writable"):
-        result = imaging.write_tags(local, tags)
+        result = imaging.write_tags(local, tags, caption)
         return {**result, "saved_to": "local",
                 "note": "This picture is read-only in Nextcloud, so the tags were saved to a copy here. "
                         "Use “Download tagged image” to get it."}
@@ -493,7 +515,7 @@ def _save_tags(sid: str, d: Path, meta: dict, tags: list[str]) -> dict:
         side_local = imaging.sidecar_path(local)
         if side_local.exists():
             shutil.copy2(side_local, imaging.sidecar_path(work))
-        result = imaging.write_tags(work, tags)
+        result = imaging.write_tags(work, tags, caption)
         if result["location"] == "embedded":
             try:
                 new_etag = remote.upload(src, conn, work, etag=src.get("etag"))
@@ -525,7 +547,7 @@ async def set_tags(request: Request, image_id: str, body: TagsIn):
         if t and t.lower() not in {c.lower() for c in clean}:
             clean.append(t)
     try:
-        written = await run_in_threadpool(_save_tags, sid, d, meta, clean)
+        written = await run_in_threadpool(_save_tags, sid, d, meta, clean, body.counts)
     except remote.RemoteError as e:
         raise HTTPException(409, {"message": str(e), "reload": e.conflict})
     except RuntimeError as e:

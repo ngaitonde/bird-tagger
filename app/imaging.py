@@ -5,6 +5,9 @@ Tags are stored in the standard places photo software reads:
   * IPTC Keywords     (older tools; only for formats that carry IPTC, e.g. JPEG/TIFF/PSD)
 For formats exiftool cannot write into (BMP, ICO, TGA, SVG, ...), tags go into an
 XMP sidecar file next to the image (photo.bmp -> photo.xmp), the usual convention.
+
+Bird counts go in the caption (XMP dc:description, plus IPTC Caption-Abstract) as one
+line, "Birds: 10 Wood Sandpiper, 1 Grey Heron"; any other caption text is kept.
 """
 
 from __future__ import annotations
@@ -12,6 +15,7 @@ from __future__ import annotations
 import io
 import math
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -212,8 +216,50 @@ def read_tags(path: Path) -> list[str]:
     return tags
 
 
-def write_tags(path: Path, tags: list[str]) -> dict:
-    """Replace the image's keyword list with `tags`. Returns where they were written."""
+COUNTS_PREFIX = "Birds: "
+_COUNT_ITEM = re.compile(r"^\s*(\d+)\s+(.+?)\s*$")
+
+
+def read_caption(path: Path) -> str:
+    target = path if embeds_tags(path) else sidecar_path(path)
+    if not target.exists():
+        return ""
+    res = subprocess.run(
+        ["exiftool", "-j", "-XMP-dc:Description", "-IPTC:Caption-Abstract", str(target)],
+        capture_output=True, timeout=60,
+    )
+    try:
+        data = json.loads(res.stdout)[0] if res.returncode == 0 else {}
+    except (ValueError, IndexError):
+        data = {}
+    val = data.get("Description") or data.get("Caption-Abstract") or ""
+    return str(val) if not isinstance(val, list) else str(val[0] if val else "")
+
+
+def parse_counts(caption: str) -> dict[str, int]:
+    """{"Wood Sandpiper": 10, ...} from the caption's "Birds: ..." line."""
+    for line in caption.splitlines():
+        if line.startswith(COUNTS_PREFIX):
+            out = {}
+            for item in line[len(COUNTS_PREFIX):].split(","):
+                m = _COUNT_ITEM.match(item)
+                if m:
+                    out[m.group(2)] = int(m.group(1))
+            return out
+    return {}
+
+
+def caption_with_counts(caption: str, counts: dict[str, int]) -> str:
+    """The caption with its "Birds: ..." line replaced (added, or removed when no counts)."""
+    lines = [l for l in caption.splitlines() if not l.startswith(COUNTS_PREFIX)]
+    if counts:
+        lines.append(COUNTS_PREFIX + ", ".join(f"{n} {name}" for name, n in counts.items()))
+    return "\n".join(lines).strip()
+
+
+def write_tags(path: Path, tags: list[str], caption: str | None = None) -> dict:
+    """Replace the image's keyword list with `tags` (and its caption, unless None).
+    Returns where they were written."""
     ext = path.suffix.lower().lstrip(".")
     embedded = embeds_tags(path)
     target = path if embedded else sidecar_path(path)
@@ -231,6 +277,10 @@ def write_tags(path: Path, tags: list[str]) -> dict:
             args += [f"-{field}={t}" for t in tags]
         else:
             args.append(f"-{field}=")
+    if caption is not None:
+        args.append(f"-XMP-dc:Description={caption}")
+        if "IPTC:Keywords" in fields:
+            args.append(f"-IPTC:Caption-Abstract={caption[:2000]}")
 
     if not embedded and not target.exists():
         # exiftool creates a fresh XMP sidecar when the target ends in .xmp

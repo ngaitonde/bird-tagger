@@ -32,7 +32,13 @@ list them, count them or mention them in the summary.
 For each recognised bird, give a tight bounding box around the whole bird (wings
 and tail included) in pixel coordinates of the image, with the origin at the top
 left. A bird and its reflection are one bird: box the bird itself, not the
-reflection. Use one entry per bird, even when several are the same species.
+reflection. Give each entry a count of the birds it covers: 1 for a single bird.
+
+Several birds of the same species together (a flock, a group feeding on a
+mudflat, a row on a wire) are one entry: set count to how many birds of it you
+can see and give one box enclosing the whole group. Use a separate entry for a
+bird of that species well apart from the group, and for any bird you identify
+differently.
 
 For each bird, suggest tags naming its type only: the species by its common
 English name in Title Case (e.g. "American Robin", "Painted Stork"). Add
@@ -80,13 +86,17 @@ SCHEMA = {
                         "type": "string",
                         "description": "A few words locating the bird, e.g. 'foreground, left'.",
                     },
+                    "count": {
+                        "type": "integer",
+                        "description": "How many birds this entry covers: 1, or the size of a same-species group.",
+                    },
                     "x_min": {"type": "integer"},
                     "y_min": {"type": "integer"},
                     "x_max": {"type": "integer"},
                     "y_max": {"type": "integer"},
                     "tags": {"type": "array", "items": TAG},
                 },
-                "required": ["label", "x_min", "y_min", "x_max", "y_max", "tags"],
+                "required": ["label", "count", "x_min", "y_min", "x_max", "y_max", "tags"],
                 "additionalProperties": False,
             },
         },
@@ -133,7 +143,8 @@ def detect_birds(jpeg: bytes, width: int, height: int) -> dict:
                         {
                             "type": "text",
                             "text": f"This image is {width}x{height} pixels. Which birds can you "
-                            "recognise? Give each one's bounding box in pixels and species tags.",
+                            "recognise? Give each bird, or group of same-species birds, a bounding box in "
+                            "pixels, a count and species tags.",
                         },
                     ],
                 }
@@ -158,8 +169,6 @@ def detect_birds(jpeg: bytes, width: int, height: int) -> dict:
     text = next((b.text for b in response.content if b.type == "text"), None)
     if not text:
         raise DetectionError("Claude returned no answer.")
-    result = json.loads(text)
-
     return clean_result(json.loads(text), width, height)
 
 
@@ -190,8 +199,13 @@ def clean_result(result: dict, width: int, height: int) -> dict:
         tags = _rank_tags(b.get("tags", []))
         if x1 - x0 < 2 or y1 - y0 < 2 or not tags:
             continue
+        try:
+            count = min(max(int(b.get("count", 1)), 1), 9999)
+        except (TypeError, ValueError):
+            count = 1
         birds.append({
             "label": b.get("label", "").strip(),
+            "count": count,
             "box": {"x": x0 / width, "y": y0 / height, "w": (x1 - x0) / width, "h": (y1 - y0) / height},
             "tags": tags,
         })

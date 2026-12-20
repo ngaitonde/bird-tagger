@@ -93,6 +93,15 @@ main { max-width: 1100px; margin: 0 auto; padding: 16px 24px 48px; }
 .bird-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
 .bird-head .num { background: var(--c); color: #111; font-weight: 700; font-size: .8rem; border-radius: 4px; padding: 1px 7px; }
 .bird-head .label { color: var(--muted); font-size: .85rem; flex: 1; }
+.bird-head .count { display: inline-flex; align-items: center; gap: 2px; color: var(--muted); font-size: .9rem; }
+.bird-head .count input {
+  width: 4.2em; font: inherit; font-size: .9rem; padding: 3px 6px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--ink); text-align: right;
+}
+.bird-head .count input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
+.bird-card.ignored .bird-head .count { display: none; }
+.pill.changed { background: var(--med-bg); color: var(--med-ink); }
+.chip-count { color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
 .bird-head label { display: inline-flex; align-items: center; gap: 6px; font-size: .9rem; cursor: pointer; white-space: nowrap; }
 .bird-head input { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; }
 .bird-card.ignored { border-left-color: var(--line); opacity: .7; }
@@ -215,7 +224,24 @@ header { display: flex; justify-content: space-between; align-items: flex-start;
 .more-tags { margin-top: 6px; background: none; border: 0; padding: 4px 2px; color: var(--accent); cursor: pointer; font-size: .88rem; }
 .more-tags:hover { text-decoration: underline; }
 .no-high { font-size: .88rem; color: var(--muted); margin: 0 2px; }
-.bird-card.ignored .more-tags, .bird-card.ignored .no-high { display: none; }
+.bird-card.ignored .more-tags, .bird-card.ignored .no-high, .bird-card.ignored .custom-tag { display: none; }
+
+/* ---- your own tag ---- */
+.custom-tag { display: flex; gap: 8px; margin-top: 10px; }
+.custom-tag input {
+  flex: 1; min-width: 0; font: inherit; font-size: .92rem; padding: 8px 12px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--ink);
+}
+.custom-tag input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
+.custom-tag .secondary { padding: 8px 14px; }
+.pill.yours { background: var(--accent); color: var(--accent-ink); }
+.suggestions li.custom { position: relative; }
+.suggestions li.custom label { padding-right: 44px; }
+.remove-custom {
+  position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; border: 0; border-radius: 50%;
+  background: none; color: var(--muted); font-size: 1.2rem; line-height: 1; cursor: pointer;
+}
+.remove-custom:hover { color: var(--err-ink); background: var(--bg); }
 .save-target { margin: 8px 2px 0; color: var(--muted); }
 .save-target.to-original { color: var(--high-ink); }
 
@@ -245,7 +271,7 @@ header { display: flex; justify-content: space-between; align-items: flex-start;
   #drop { min-height: 170px; padding: 20px; }
   .sources { gap: 12px; margin-top: 12px; }
   .card { padding: 14px; }
-  .row input { font-size: 16px; } /* smaller text makes iOS zoom the page on focus */
+  .row input, .custom-tag input, .bird-head .count input { font-size: 16px; } /* smaller text makes iOS zoom the page on focus */
   #work-view { gap: 12px; }
   .photo { padding: 8px; }
   .busy { inset: 8px 8px 30px; }
