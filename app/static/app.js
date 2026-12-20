@@ -120,6 +120,22 @@ function savedSet() {
   return new Set((current?.tags || []).map((t) => t.toLowerCase()));
 }
 
+// Small "eBird" link to the species page, or null when eBird doesn't know the name.
+function ebirdLink(tag) {
+  const links = current?.ebird || {};
+  const k = Object.keys(links).find((n) => n.toLowerCase() === tag.toLowerCase());
+  if (!k) return null;
+  const a = document.createElement("a");
+  a.className = "ebird";
+  a.href = links[k];
+  a.target = "_blank";
+  a.rel = "noopener";
+  a.textContent = "eBird ↗";
+  a.title = `Learn about the ${tag} on eBird`;
+  a.addEventListener("click", (e) => e.stopPropagation());
+  return a;
+}
+
 // Bird count saved with a tag (in the image caption); 1 when none was saved.
 function savedCount(tag) {
   const counts = current?.counts || {};
@@ -243,6 +259,8 @@ function renderBirds() {
       const name = document.createElement("span");
       name.className = "tag";
       name.textContent = s.tag;
+      const learn = ebirdLink(s.tag);
+      if (learn) name.append(" ", learn);
       const pill = document.createElement("span");
       pill.className = "pill " + (isSaved ? "done" : countChanged ? "changed" : s.confidence);
       pill.textContent = isSaved ? "saved" : countChanged ? `saved as ${savedCount(s.tag)}` : s.custom ? "your tag" : s.confidence;
@@ -407,6 +425,8 @@ function renderSaved() {
     const chip = document.createElement("span");
     chip.className = "chip";
     chip.append(document.createTextNode(t));
+    const learn = ebirdLink(t);
+    if (learn) chip.append(learn);
     const n = savedCount(t);
     if (n > 1) chip.append(Object.assign(document.createElement("span"), { className: "chip-count", textContent: `×${n}` }));
     const x = document.createElement("button");
@@ -486,7 +506,7 @@ async function saveTags(tags, message, counts) {
     const data = await res.json();
     if (!res.ok) {
       if (res.status === 409 && data.detail?.reload && collection) {
-        toast(errMsg(data), 7000);
+        toast(errMsg(data), 7000, "error");
         goTo(index, true);  // fetch the newer version from Nextcloud
         return;
       }
@@ -499,9 +519,9 @@ async function saveTags(tags, message, counts) {
     renderBirds();
     renderSaved();
     toast(data.written?.note || (data.written?.saved_to === "nextcloud" ? `${message} in Nextcloud` : message),
-          data.written?.note ? 7000 : 3000);
+          data.written?.note ? 7000 : 3500, data.written?.note ? "info" : "success");
   } catch (err) {
-    toast(err.message);
+    toast(err.message, 5000, "error");
     updateSaveButton();
   }
 }
@@ -546,10 +566,14 @@ function showError(msg, canRetry = false) {
 }
 
 let toastTimer;
-function toast(msg, ms = 3000) {
+// kind: "info", "success" (green, with a tick) or "error" (red).
+function toast(msg, ms = 3000, kind = "info") {
   const t = $("toast");
+  t.className = `toast ${kind}`;
   t.textContent = msg;
   t.hidden = false;
+  void t.offsetWidth;  // restart the entrance animation
+  t.classList.add("show");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (t.hidden = true), ms);
 }

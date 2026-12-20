@@ -49,6 +49,7 @@ main { max-width: 1100px; margin: 0 auto; padding: 16px 24px 48px; }
 
 #work-view { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 24px; align-items: start; }
 @media (max-width: 800px) { #work-view { grid-template-columns: 1fr; } }
+.left-col { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
 .photo { position: relative; background: var(--card); border-radius: var(--radius); padding: 12px; border: 1px solid var(--line); }
 .stage-wrap {
   position: relative; overflow: hidden; background: var(--bg); border-radius: 8px; min-height: 120px;
@@ -95,12 +96,15 @@ main { max-width: 1100px; margin: 0 auto; padding: 16px 24px 48px; }
 .bird-head .label { color: var(--muted); font-size: .85rem; flex: 1; }
 .bird-head .count { display: inline-flex; align-items: center; gap: 2px; color: var(--muted); font-size: .9rem; }
 .bird-head .count input {
-  width: 4.2em; font: inherit; font-size: .9rem; padding: 3px 6px; border-radius: 8px;
+  width: 4.6em; height: 36px; font: inherit; font-size: .95rem; padding: 6px 8px; border-radius: 8px;
   border: 1px solid var(--line); background: var(--bg); color: var(--ink); text-align: right;
 }
 .bird-head .count input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
 .bird-card.ignored .bird-head .count { display: none; }
 .pill.changed { background: var(--med-bg); color: var(--med-ink); }
+.ebird { font-size: .78rem; font-weight: 500; color: var(--accent); text-decoration: none; white-space: nowrap; }
+.ebird:hover { text-decoration: underline; }
+.chip .ebird { margin-left: 2px; }
 .chip-count { color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
 .bird-head label { display: inline-flex; align-items: center; gap: 6px; font-size: .9rem; cursor: pointer; white-space: nowrap; }
 .bird-head input { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; }
@@ -108,7 +112,8 @@ main { max-width: 1100px; margin: 0 auto; padding: 16px 24px 48px; }
 .bird-card.ignored .bird-head { margin-bottom: 0; }
 .bird-card.ignored .bird-head .num { background: var(--low-bg); color: var(--low-ink); }
 .bird-card.ignored .suggestions { display: none; }
-.actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.actions { display: flex; align-items: center; justify-content: flex-start; gap: 16px; flex-wrap: wrap; margin-top: 10px; }
+.actions-panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; margin-top: 0; }
 .note { font-size: .85rem; margin-top: 6px; }
 .suggestions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .suggestions li label {
@@ -163,10 +168,22 @@ button { font: inherit; }
 .recent img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
 .toast {
-  position: fixed; right: 24px; top: 24px;
-  background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 10px; font-size: .9rem;
-  box-shadow: 0 6px 20px rgba(0,0,0,.2); max-width: 90vw;
+  position: fixed; left: 50%; top: 24px; z-index: 50; transform: translate(-50%, -12px); opacity: 0;
+  display: flex; align-items: center; gap: 10px; width: max-content; max-width: min(560px, 92vw);
+  background: var(--ink); color: var(--bg); padding: 14px 22px; border-radius: 12px;
+  font-size: 1.05rem; font-weight: 600; line-height: 1.35;
+  box-shadow: 0 10px 32px rgba(0,0,0,.28);
+  transition: opacity .18s ease, transform .18s ease;
 }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast.success { background: var(--accent); color: var(--accent-ink); }
+.toast.success::before {
+  content: "✓"; flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border-radius: 50%; background: var(--accent-ink); color: var(--accent);
+  font-size: .95rem; font-weight: 800;
+}
+.toast.error { background: var(--err-bg); color: var(--err-ink); border: 1px solid currentColor; }
+@media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
 
 /* ---- header Nextcloud badge ---- */
 header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
@@ -255,6 +272,7 @@ header { display: flex; justify-content: space-between; align-items: flex-start;
   .chip button { padding: 6px 8px; font-size: 1.1rem; }
   .recent .del { width: 32px; height: 32px; }
   .bird-head input { width: 20px; height: 20px; }
+  .bird-head .count input { width: 5em; height: 44px; }
   .suggestions input { width: 22px; height: 22px; }
 }
 @media (max-width: 640px) {
@@ -273,6 +291,7 @@ header { display: flex; justify-content: space-between; align-items: flex-start;
   .card { padding: 14px; }
   .row input, .custom-tag input, .bird-head .count input { font-size: 16px; } /* smaller text makes iOS zoom the page on focus */
   #work-view { gap: 12px; }
+  .left-col { gap: 12px; }
   .photo { padding: 8px; }
   .busy { inset: 8px 8px 30px; }
   .panel { padding: 14px; gap: 16px; }
@@ -289,5 +308,5 @@ header { display: flex; justify-content: space-between; align-items: flex-start;
   .actions .secondary { padding: 10px 14px; }
   #recent-block { margin-top: 28px; }
   .recent { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
-  .toast { left: 12px; right: 12px; top: max(12px, env(safe-area-inset-top)); text-align: center; max-width: none; }
+  .toast { top: max(12px, env(safe-area-inset-top)); width: calc(100vw - 24px); max-width: none; justify-content: center; text-align: center; }
 }

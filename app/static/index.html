@@ -68,6 +68,7 @@
   </section>
 
   <section id="work-view" hidden>
+    <div class="left-col">
     <div class="photo">
       <div id="carousel-bar" class="carousel-bar" hidden>
         <span class="folder" id="col-name"></span>
@@ -97,6 +98,11 @@
       <div id="busy" class="busy" hidden><div class="spinner"></div><span id="busy-text">Looking for birds…</span></div>
       <p class="filename" id="filename"></p>
     </div>
+    <div class="actions actions-panel">
+      <button type="button" id="another" class="secondary">Open another picture</button>
+      <button type="button" id="reanalyze" class="link" hidden>Analyse again</button>
+    </div>
+    </div>
 
     <div class="panel">
       <div id="verdict" class="verdict" hidden></div>
@@ -118,11 +124,6 @@
         <div id="saved" class="chips"></div>
         <div class="downloads" id="downloads"></div>
         <p id="saved-where" class="muted small"></p>
-      </div>
-
-      <div class="actions">
-        <button type="button" id="another" class="secondary">Open another picture</button>
-        <button type="button" id="reanalyze" class="link" hidden>Analyse again</button>
       </div>
     </div>
   </section>

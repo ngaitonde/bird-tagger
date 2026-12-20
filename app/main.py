@@ -25,6 +25,7 @@ from PIL import Image
 from pydantic import BaseModel, Field
 
 from . import detector, imaging, remote
+from .ebird import EBird
 from .sessions import COOKIE, INSECURE, MAX_AGE, SessionStore
 
 log = logging.getLogger("bird-tagger")
@@ -43,6 +44,8 @@ ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,40}$")
 REMOTE_KINDS = {"nextcloud", "share", "share-legacy"}  # cached copies of files living elsewhere
 
 sessions = SessionStore(DATA_DIR / "sessions.json")
+ebird = EBird(DATA_DIR)
+ebird.start()
 app = FastAPI(title="Bird Tagger")
 
 if not os.environ.get("ANTHROPIC_API_KEY") and not os.environ.get("ANTHROPIC_AUTH_TOKEN"):
@@ -124,6 +127,9 @@ def _public(image_id: str, d: Path, meta: dict) -> dict:
     original = d / meta["file"]
     sidecar = imaging.sidecar_path(original)
     src = meta.get("remote")
+    analysis = _analysis(meta)
+    tags = imaging.read_tags(original)
+    names = tags + [t["tag"] for b in (analysis or {}).get("birds", []) for t in b.get("tags", [])]
     return {
         "id": image_id,
         "name": meta["original_name"],
@@ -133,9 +139,10 @@ def _public(image_id: str, d: Path, meta: dict) -> dict:
         "download_url": f"/api/images/{image_id}/file",
         "sidecar_url": f"/api/images/{image_id}/sidecar" if sidecar.exists() else None,
         "tags_embedded": imaging.embeds_tags(original),
-        "analysis": _analysis(meta),
+        "analysis": analysis,
         "analysis_error": meta.get("analysis_error"),
-        "tags": imaging.read_tags(original),
+        "tags": tags,
+        "ebird": ebird.links(names),  # {tag: eBird species page}
         "counts": imaging.parse_counts(imaging.read_caption(original)),
         "source": {
             "kind": src["kind"],

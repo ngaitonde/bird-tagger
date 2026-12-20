@@ -24,6 +24,12 @@ Several birds of one species together are found as one group with a count you ca
 the caption (XMP `dc:description`, plus IPTC `Caption-Abstract`) as one line,
 `Birds: 10 Wood Sandpiper`. Any other caption text is kept.
 
+Each species tag gets a short **eBird ↗** link to its species page (e.g. Baya Weaver →
+https://ebird.org/species/baywea1). Names are matched against eBird's public taxonomy,
+which the server downloads once and caches on the data volume (`ebird_taxonomy.csv`,
+refreshed monthly). Every name it resolves is added to `ebird_species.json` there, a small
+name → species-code database that grows as you tag.
+
 ## Opening links and Nextcloud folders
 
 Paste a link to open it:
