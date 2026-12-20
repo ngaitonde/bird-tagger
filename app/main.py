@@ -93,9 +93,10 @@ def _save_meta(d: Path, meta: dict) -> None:
 
 
 def _visible(meta: dict, sid: str) -> bool:
-    # Pictures belong to the browser session that added them. (Uploads made before
-    # sessions existed have no owner and stay visible to everyone.)
-    return meta.get("owner") in (None, sid)
+    # Pictures belong only to the browser session that added them. Pictures with no
+    # owner (uploads made before sessions existed) are visible to no one.
+    owner = meta.get("owner")
+    return isinstance(owner, str) and bool(sid) and secrets.compare_digest(owner, sid)
 
 
 def _dir(image_id: str, sid: str) -> Path:
