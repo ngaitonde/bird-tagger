@@ -86,6 +86,7 @@ function render(img) {
   selected.clear();
   ignored.clear();
   expanded.clear();
+  stashed.clear();
   if (!samePicture) custom.clear();
   $("preview").onerror = null;
   if (!samePicture || !$("preview").src) viewer.load(img);
@@ -159,13 +160,36 @@ function setHover(id, on) {
   document.querySelectorAll(`[data-bird="${id}"]`).forEach((el) => el.classList.toggle("hover", on));
 }
 
+const stashed = new Map();  // bird id -> its ticked and saved tag keys when it was unticked
+
+function birdTagNames(b) {
+  return [...b.tags.map((s) => s.tag), ...(custom.get(b.id) || [])];
+}
+
 function toggleBird(id, include) {
-  if (include) ignored.delete(id);
-  else {
+  const b = (current?.analysis?.birds || []).find((o) => o.id === id);
+  if (include) {
+    ignored.delete(id);
+    // Bring back what this bird had: its ticks, and saved tags that were removed meanwhile.
+    for (const t of stashed.get(id) || []) {
+      if (b && !isSavedFor(b, t)) selected.add(selKey(id, t));
+    }
+    stashed.delete(id);
+  } else {
+    const keep = b ? birdTagNames(b).filter((t) => selected.has(selKey(id, t)) || savedSet().has(t.toLowerCase())) : [];
+    stashed.set(id, keep);
     ignored.add(id);
     for (const k of [...selected]) if (k.startsWith(`${id}|`)) selected.delete(k);
   }
   renderBirds();
+}
+
+// Saved tags to take off the image: named by a bird the user unticked, and by no bird still in.
+function pendingRemovals() {
+  const birds = current?.analysis?.birds || [];
+  const inUse = new Set(birds.filter((b) => !ignored.has(b.id)).flatMap((b) => birdTagNames(b).map((t) => t.toLowerCase())));
+  const dropped = new Set(birds.filter((b) => ignored.has(b.id)).flatMap((b) => birdTagNames(b).map((t) => t.toLowerCase())));
+  return (current?.tags || []).filter((t) => dropped.has(t.toLowerCase()) && !inUse.has(t.toLowerCase()));
 }
 
 function renderBoxes() {
@@ -393,10 +417,11 @@ function selectedTags() {
 
 function updateSaveButton() {
   const n = selectedTags().length;
+  const removing = pendingRemovals().length;
   const src = current?.source || {};
   const toNextcloud = !!src.writable;
-  const what = n ? `${n} selected tag${n > 1 ? "s" : ""}` : "selected tags";
-  $("save").disabled = n === 0;
+  const what = removing ? "changes" : n ? `${n} selected tag${n > 1 ? "s" : ""}` : "selected tags";
+  $("save").disabled = n === 0 && removing === 0;
   $("save").textContent = toNextcloud ? `Save ${what} to Nextcloud` : `Save ${what}`;
   // Say where the tags will go, and how to reach the original when they can't go there.
   const target = $("save-target");
@@ -475,11 +500,16 @@ function link(href, text, style) {
 
 $("save").addEventListener("click", () => {
   const add = selectedCounts();
-  const merged = [...current.tags];
-  const have = savedSet();
+  const drop = new Set(pendingRemovals().map((t) => t.toLowerCase()));
+  const merged = current.tags.filter((t) => !drop.has(t.toLowerCase()));
+  const have = new Set(merged.map((t) => t.toLowerCase()));
   for (const { tag } of add) if (!have.has(tag.toLowerCase())) merged.push(tag);
   const counts = Object.fromEntries(add.map(({ tag, count }) => [tag, count]));
-  saveTags(merged, `Saved ${add.length} tag${add.length > 1 ? "s" : ""} to the image`, counts);
+  const parts = [];
+  if (add.length) parts.push(`saved ${add.length} tag${add.length > 1 ? "s" : ""}`);
+  if (drop.size) parts.push(`removed ${drop.size} tag${drop.size > 1 ? "s" : ""}`);
+  const msg = parts.join(" and ");
+  saveTags(merged, msg.charAt(0).toUpperCase() + msg.slice(1) + (drop.size ? "" : " to the image"), counts);
 });
 
 $("select-high").addEventListener("click", () => {
