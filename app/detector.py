@@ -23,57 +23,75 @@ def client() -> anthropic.Anthropic:
 
 SYSTEM = """You are an expert birder helping someone tag their photos.
 
-Look at the photo and decide whether any birds are visible (real birds, including
-distant, partly hidden, blurry or silhouetted ones; not drawings, toys or decoys
-unless that is clearly what the photo is about).
+Find the birds in the photo that you can recognise: real birds (not drawings,
+toys or decoys unless that is clearly what the photo is about) that are large and
+clear enough for you to suggest at least one candidate species. Leave out birds
+that are too far away, too small, too blurred or too hidden to identify: do not
+list them, count them or mention them in the summary.
 
-If there are birds, suggest keyword tags for the birds, the kind of tags a
-photographer would put in Lightroom's keyword field:
-- the species by common name (e.g. "American Robin"), when you can tell
-- broader groups it belongs to (e.g. "thrush", "songbird", "raptor", "waterfowl")
-- notable features of the bird(s) in this photo: sex or age when visible
-  ("male", "juvenile"), plumage ("breeding plumage"), behaviour ("in flight",
-  "feeding", "perched"), and "flock" when there are many
-Always include the plain tag "bird". If several species are present, give tags
-for each. Do not tag things that are not about the birds (sky, trees, people).
+For each recognised bird, give a tight bounding box around the whole bird (wings
+and tail included) in pixel coordinates of the image, with the origin at the top
+left. A bird and its reflection are one bird: box the bird itself, not the
+reflection. Use one entry per bird, even when several are the same species.
+
+For each bird, suggest tags naming its type only: the species by its common
+English name in Title Case (e.g. "American Robin", "Painted Stork"). Add
+alternative species for uncertain IDs as separate lower-confidence tags rather
+than leaving them out. Do not suggest any other kind of tag: no generic or group
+words ("bird", "stork", "wading bird", "songbird", "raptor"), no age, sex or
+plumage ("adult", "male", "juvenile"), no behaviour or pose ("in flight", "wings
+spread", "taking off"), and nothing about the scene ("reflection", "water").
+Only when a bird you can see clearly still can't be narrowed down to any
+candidate species, suggest the most specific type you can tell, such as "Gull"
+or "Heron", at low confidence.
 
 Give each tag a confidence:
-- high: clearly visible and you are sure
+- high: the identifying features are clearly visible and you are sure
 - medium: likely, but a look-alike or the image quality leaves real doubt
-- low: a plausible guess worth showing the user, but they should check it
-Offer alternative species for uncertain IDs as separate lower-confidence tags
-rather than leaving them out. Use short tags in Title Case for species names
-and lower case for everything else. Keep each reason to one short sentence.
+- low: a plausible candidate worth showing the user, but they should check it
+Keep each reason to one short sentence naming the features that support it.
 
-If there are no birds, return birds_detected false and no tags."""
+The summary is a short phrase of at most 8 words naming the recognised birds,
+e.g. "Two Grey-headed Swamphens in shallow water". Nothing about the photo itself
+(orientation, quality, lighting). If there are no recognisable birds, return an
+empty birds list."""
+
+TAG = {
+    "type": "object",
+    "properties": {
+        "tag": {"type": "string"},
+        "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
+        "reason": {"type": "string"},
+    },
+    "required": ["tag", "confidence", "reason"],
+    "additionalProperties": False,
+}
 
 SCHEMA = {
     "type": "object",
     "properties": {
-        "birds_detected": {"type": "boolean"},
-        "bird_count": {
-            "type": "integer",
-            "description": "Best estimate of the number of birds visible; 0 if none.",
-        },
-        "summary": {
-            "type": "string",
-            "description": "One sentence describing the birds seen, or why none were found.",
-        },
-        "tags": {
+        "summary": {"type": "string"},
+        "birds": {
             "type": "array",
             "items": {
                 "type": "object",
                 "properties": {
-                    "tag": {"type": "string"},
-                    "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
-                    "reason": {"type": "string"},
+                    "label": {
+                        "type": "string",
+                        "description": "A few words locating the bird, e.g. 'foreground, left'.",
+                    },
+                    "x_min": {"type": "integer"},
+                    "y_min": {"type": "integer"},
+                    "x_max": {"type": "integer"},
+                    "y_max": {"type": "integer"},
+                    "tags": {"type": "array", "items": TAG},
                 },
-                "required": ["tag", "confidence", "reason"],
+                "required": ["label", "x_min", "y_min", "x_max", "y_max", "tags"],
                 "additionalProperties": False,
             },
         },
     },
-    "required": ["birds_detected", "bird_count", "summary", "tags"],
+    "required": ["summary", "birds"],
     "additionalProperties": False,
 }
 
@@ -82,7 +100,8 @@ class DetectionError(Exception):
     pass
 
 
-def detect_birds(jpeg: bytes) -> dict:
+def detect_birds(jpeg: bytes, width: int, height: int) -> dict:
+    """`width` x `height` is the JPEG's size, sized so that Claude doesn't resize it."""
     if not os.environ.get("ANTHROPIC_API_KEY") and not os.environ.get("ANTHROPIC_AUTH_TOKEN"):
         raise DetectionError(
             "No Anthropic API key is configured on the server (set ANTHROPIC_API_KEY)."
@@ -111,7 +130,11 @@ def detect_birds(jpeg: bytes) -> dict:
                                 "data": base64.standard_b64encode(jpeg).decode(),
                             },
                         },
-                        {"type": "text", "text": "Are there birds in this photo? Suggest tags."},
+                        {
+                            "type": "text",
+                            "text": f"This image is {width}x{height} pixels. Which birds can you "
+                            "recognise? Give each one's bounding box in pixels and species tags.",
+                        },
                     ],
                 }
             ],
@@ -137,19 +160,43 @@ def detect_birds(jpeg: bytes) -> dict:
         raise DetectionError("Claude returned no answer.")
     result = json.loads(text)
 
-    # De-duplicate (case-insensitive, keep the most confident) and rank high -> low,
-    # keeping Claude's own order within each confidence level.
-    best: dict[str, dict] = {}
-    for i, t in enumerate(result["tags"]):
-        t["tag"] = t["tag"].strip()
-        if not t["tag"]:
+    return clean_result(json.loads(text), width, height)
+
+
+def _rank_tags(raw: list[dict]) -> list[dict]:
+    """De-duplicate (case-insensitive, keep the most confident) and rank high -> low,
+    keeping Claude's own order within each confidence level."""
+    best: dict[str, tuple[int, dict]] = {}
+    for i, t in enumerate(raw):
+        tag = " ".join(str(t.get("tag", "")).split())
+        conf = t.get("confidence")
+        if not tag or conf not in CONFIDENCE_RANK:
             continue
-        key = t["tag"].lower()
-        t["_order"] = i
-        if key not in best or CONFIDENCE_RANK[t["confidence"]] < CONFIDENCE_RANK[best[key]["confidence"]]:
-            best[key] = t
-    tags = sorted(best.values(), key=lambda t: (CONFIDENCE_RANK[t["confidence"]], t["_order"]))
-    for t in tags:
-        del t["_order"]
-    result["tags"] = tags
-    return result
+        item = {"tag": tag, "confidence": conf, "reason": str(t.get("reason", "")).strip()}
+        key = tag.lower()
+        if key not in best or CONFIDENCE_RANK[conf] < CONFIDENCE_RANK[best[key][1]["confidence"]]:
+            best[key] = (best[key][0] if key in best else i, item)
+    ranked = sorted(best.values(), key=lambda p: (CONFIDENCE_RANK[p[1]["confidence"]], p[0]))
+    return [item for _, item in ranked]
+
+
+def clean_result(result: dict, width: int, height: int) -> dict:
+    """Validate Claude's boxes, store them as fractions of the image (so the page can
+    draw them at any display size) and rank each bird's tags."""
+    birds = []
+    for b in result.get("birds", []):
+        x0, x1 = sorted((min(max(b["x_min"], 0), width), min(max(b["x_max"], 0), width)))
+        y0, y1 = sorted((min(max(b["y_min"], 0), height), min(max(b["y_max"], 0), height)))
+        tags = _rank_tags(b.get("tags", []))
+        if x1 - x0 < 2 or y1 - y0 < 2 or not tags:
+            continue
+        birds.append({
+            "label": b.get("label", "").strip(),
+            "box": {"x": x0 / width, "y": y0 / height, "w": (x1 - x0) / width, "h": (y1 - y0) / height},
+            "tags": tags,
+        })
+    # Most confident identification first.
+    birds.sort(key=lambda b: CONFIDENCE_RANK[b["tags"][0]["confidence"]])
+    for i, b in enumerate(birds, 1):
+        b["id"] = i
+    return {"summary": result.get("summary", "").strip(), "birds": birds}

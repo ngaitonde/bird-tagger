@@ -5,6 +5,8 @@ services:
       - "${HOST_PORT:-8000}:8000"
     environment:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      # Opening links and Nextcloud sign-in are switched off for now; set to 1 to turn them back on.
+      NEXTCLOUD_LOGIN: ${NEXTCLOUD_LOGIN:-0}
       CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-opus-5-5}
     volumes:
       - images:/data

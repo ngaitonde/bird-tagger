@@ -1,3 +1,7 @@
 __pycache__/
 *.pyc
+
+# Secrets: never commit environment files (API keys live here)
 .env
+.env.*
+!.env.example

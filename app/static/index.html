@@ -2,14 +2,19 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#151816" media="(prefers-color-scheme: dark)">
 <title>Bird Tagger</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
-  <h1>Bird Tagger</h1>
-  <p class="sub">Upload a photo. Claude looks for birds and suggests tags. You choose which ones to save.</p>
+  <div>
+    <h1>Bird Tagger</h1>
+    <p class="sub">We use AI to detect birds and suggest Tags to identify them.</p>
+  </div>
+  <div id="nc-badge" class="nc-badge" hidden></div>
 </header>
 
 <main>
@@ -20,14 +25,75 @@
       <span class="drop-icon" aria-hidden="true">
         <svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0-4 4m4-4 4 4"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
       </span>
-      <strong>Drop a picture here or click to choose</strong>
+      <strong class="for-mouse">Drop a picture here or click to choose</strong>
+      <strong class="for-touch">Tap to choose a photo</strong>
       <span class="muted">Any image type: JPEG, PNG, HEIC, WebP, AVIF, TIFF, GIF, BMP, camera RAW…</span>
     </label>
+
+    <div class="sources" id="sources" hidden>
+      <form id="link-form" class="card">
+        <h2>Open a link</h2>
+        <p class="muted small">A link to an image, or to a Nextcloud picture or folder (from the Files app, or a share link).</p>
+        <div class="row">
+          <input id="link-input" type="url" required placeholder="https://cloud.example.com/apps/files/?dir=/Photos/Birds" autocomplete="off">
+          <button type="submit" class="primary narrow" id="link-open">Open</button>
+        </div>
+        <p id="link-error" class="error small-error" hidden></p>
+      </form>
+
+      <div id="nc-card" class="card">
+        <h2>Nextcloud</h2>
+        <div id="nc-disconnected">
+          <p class="muted small">Connect to open your own files and save tags back into them. You sign in on your Nextcloud’s own page,
+            so Google sign-in works as usual. Public share links work without connecting.</p>
+          <form id="nc-form" class="row">
+            <input id="nc-server" type="text" required placeholder="cloud.example.com" autocomplete="url">
+            <button type="submit" class="secondary narrow">Connect</button>
+          </form>
+        </div>
+        <div id="nc-pending" hidden>
+          <p class="small"><span class="spinner small-spin"></span> Waiting for you to sign in and approve access in the Nextcloud tab…</p>
+          <p class="small"><a id="nc-login-link" href="#" target="_blank" rel="noopener">Open the Nextcloud sign-in page</a> if it didn’t open.
+            <button type="button" class="link" id="nc-cancel">Cancel</button></p>
+          <p class="small muted">Asked for a password at “Grant access”? Nextcloud asks when you signed in over 30 minutes
+            ago. Sign out of Nextcloud, sign in again with Google, then press Cancel here and Connect again.</p>
+        </div>
+        <div id="nc-connected" hidden>
+          <p class="small">Connected to <strong id="nc-host"></strong> as <strong id="nc-user"></strong>.</p>
+          <button type="button" class="link danger" id="nc-disconnect">Disconnect</button>
+        </div>
+        <p id="nc-error" class="error small-error" hidden></p>
+      </div>
+    </div>
   </section>
 
   <section id="work-view" hidden>
     <div class="photo">
-      <img id="preview" alt="Uploaded picture">
+      <div id="carousel-bar" class="carousel-bar" hidden>
+        <span class="folder" id="col-name"></span>
+        <span class="counter" id="col-counter"></span>
+      </div>
+      <div class="stage-wrap" id="stage-wrap">
+        <button type="button" class="nav prev" id="prev" aria-label="Previous picture" hidden>‹</button>
+        <button type="button" class="nav next" id="next" aria-label="Next picture" hidden>›</button>
+        <div class="stage" id="stage">
+        <img id="preview" alt="Uploaded picture">
+        <div id="boxes"></div>
+      </div></div>
+      <div class="viewer-tools" id="viewer-tools">
+        <button type="button" class="tool" id="rot-left" title="Rotate left (Shift+R)" aria-label="Rotate left">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4v6h6"/><path d="M3.5 10a9 9 0 1 1 2.1 6.4"/></svg>
+        </button>
+        <button type="button" class="tool" id="rot-right" title="Rotate right (R)" aria-label="Rotate right">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4v6h-6"/><path d="M20.5 10a9 9 0 1 0-2.1 6.4"/></svg>
+        </button>
+        <span class="sep"></span>
+        <button type="button" class="tool" id="zoom-out" title="Zoom out (−)" aria-label="Zoom out">−</button>
+        <span class="zoom-level" id="zoom-level" aria-live="polite">100%</span>
+        <button type="button" class="tool" id="zoom-in" title="Zoom in (+)" aria-label="Zoom in">+</button>
+        <button type="button" class="tool text" id="zoom-fit" title="Fit the whole picture (0)">Fit</button>
+        <span class="hint" id="viewer-hint">Ctrl + scroll, pinch or double-click to zoom · drag to move</span>
+      </div>
       <div id="busy" class="busy" hidden><div class="spinner"></div><span id="busy-text">Looking for birds…</span></div>
       <p class="filename" id="filename"></p>
     </div>
@@ -36,29 +102,36 @@
       <div id="verdict" class="verdict" hidden></div>
       <div id="error" class="error" hidden></div>
 
-      <div id="suggest-block" hidden>
+      <div id="birds-block" hidden>
         <div class="block-head">
-          <h2>Suggested tags</h2>
+          <h2>Birds found</h2>
           <button type="button" class="link" id="select-high">Select all high</button>
         </div>
-        <p class="muted small">Ranked from high to low confidence. Nothing is saved until you pick tags and press Save.</p>
-        <ul id="suggestions" class="suggestions"></ul>
+        <p class="muted small">Tick the tags to save. Untick a bird to ignore it.</p>
+        <div id="birds" class="birds"></div>
         <button type="button" id="save" class="primary" disabled>Save selected tags</button>
+        <p id="save-target" class="save-target small"></p>
       </div>
 
       <div class="saved-block">
-        <h2>Tags saved on this image</h2>
+        <h2>Saved tags</h2>
         <div id="saved" class="chips"></div>
-        <p id="saved-where" class="muted small"></p>
         <div class="downloads" id="downloads"></div>
+        <p id="saved-where" class="muted small"></p>
       </div>
 
-      <button type="button" id="another" class="secondary">Upload another picture</button>
+      <div class="actions">
+        <button type="button" id="another" class="secondary">Open another picture</button>
+        <button type="button" id="reanalyze" class="link" hidden>Analyse again</button>
+      </div>
     </div>
   </section>
 
   <section id="recent-block" hidden>
-    <h2>Recent uploads</h2>
+    <div class="block-head">
+      <h2>Recent uploads</h2>
+      <button type="button" class="link danger" id="clear-all">Clear all</button>
+    </div>
     <div id="recent" class="recent"></div>
   </section>
 </main>

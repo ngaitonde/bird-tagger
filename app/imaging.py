@@ -10,6 +10,7 @@ XMP sidecar file next to the image (photo.bmp -> photo.xmp), the usual conventio
 from __future__ import annotations
 
 import io
+import math
 import json
 import shutil
 import subprocess
@@ -32,7 +33,35 @@ except ImportError:  # pragma: no cover
 
 Image.MAX_IMAGE_PIXELS = 400_000_000  # big panoramas are fine, decompression bombs are not
 
-PREVIEW_MAX_EDGE = 1568  # Claude's vision sweet spot; also plenty for the on-screen preview
+# Claude Opus 4.7 and later process images up to 2576 px on the long edge and 4784
+# visual tokens (one token per 28x28 tile). We make the preview exactly the size Claude
+# would resize to, so Claude sees it unchanged and the pixel coordinates it returns for
+# bounding boxes are coordinates in our preview.
+CLAUDE_MAX_EDGE = 2576
+CLAUDE_MAX_TOKENS = 4784
+
+
+def claude_size(width: int, height: int, max_edge: int = CLAUDE_MAX_EDGE,
+                max_tokens: int = CLAUDE_MAX_TOKENS) -> tuple[int, int]:
+    """The largest aspect-preserving size Claude processes an image at without resizing it."""
+    def fits(w: int, h: int) -> bool:
+        return (math.ceil(w / 28) * 28 <= max_edge and math.ceil(h / 28) * 28 <= max_edge
+                and math.ceil(w / 28) * math.ceil(h / 28) <= max_tokens)
+
+    if fits(width, height):
+        return width, height
+    if height > width:
+        h, w = claude_size(height, width, max_edge, max_tokens)
+        return w, h
+    aspect = width / height
+    lo, hi = 1, width  # lo always fits; hi never fits
+    while lo + 1 < hi:
+        mid = (lo + hi) // 2
+        if fits(mid, max(round(mid / aspect), 1)):
+            lo = mid
+        else:
+            hi = mid
+    return lo, max(round(lo / aspect), 1)
 
 # Extensions exiftool can embed XMP into (subset of `exiftool -listwf` relevant to images).
 EXIFTOOL_WRITABLE = {
@@ -55,7 +84,10 @@ class NotAnImage(Exception):
     pass
 
 
-def _finish(img: Image.Image) -> bytes:
+FULL_MAX_EDGE = 8000  # the zoomable full-resolution view
+
+
+def _finish(img: Image.Image, full: bool = False) -> bytes:
     img = ImageOps.exif_transpose(img)
     if img.mode in ("RGBA", "LA", "P", "PA"):
         img = img.convert("RGBA")
@@ -64,20 +96,25 @@ def _finish(img: Image.Image) -> bytes:
         img = bg
     elif img.mode != "RGB":
         img = img.convert("RGB")
-    img.thumbnail((PREVIEW_MAX_EDGE, PREVIEW_MAX_EDGE), Image.LANCZOS)
+    if full:
+        img.thumbnail((FULL_MAX_EDGE, FULL_MAX_EDGE), Image.LANCZOS)
+    else:
+        size = claude_size(*img.size)
+        if size != img.size:
+            img = img.resize(size, Image.LANCZOS)
     out = io.BytesIO()
-    img.save(out, "JPEG", quality=88, optimize=True)
+    img.save(out, "JPEG", quality=90 if full else 88, optimize=not full)
     return out.getvalue()
 
 
-def _via_pillow(path: Path) -> bytes:
+def _via_pillow(path: Path, full: bool = False) -> bytes:
     with Image.open(path) as img:
         img.seek(0)  # first frame of GIF / multi-page TIFF / ICO
         img.load()
-        return _finish(img)
+        return _finish(img, full)
 
 
-def _via_rawpy(path: Path) -> bytes:
+def _via_rawpy(path: Path, full: bool = False) -> bytes:
     import rawpy
 
     with rawpy.imread(str(path)) as raw:
@@ -86,14 +123,14 @@ def _via_rawpy(path: Path) -> bytes:
             if thumb.format == rawpy.ThumbFormat.JPEG:
                 with Image.open(io.BytesIO(thumb.data)) as img:
                     img.load()
-                    return _finish(img)
+                    return _finish(img, full)
         except (rawpy.LibRawNoThumbnailError, rawpy.LibRawUnsupportedThumbnailError):
             pass
-        rgb = raw.postprocess(use_camera_wb=True, half_size=True)
-    return _finish(Image.fromarray(rgb))
+        rgb = raw.postprocess(use_camera_wb=True, half_size=not full)
+    return _finish(Image.fromarray(rgb), full)
 
 
-def _via_exiftool_preview(path: Path) -> bytes:
+def _via_exiftool_preview(path: Path, full: bool = False) -> bytes:
     for tag in ("JpgFromRaw", "PreviewImage", "ThumbnailImage"):
         res = subprocess.run(
             ["exiftool", "-b", f"-{tag}", str(path)], capture_output=True, timeout=60
@@ -101,11 +138,11 @@ def _via_exiftool_preview(path: Path) -> bytes:
         if res.returncode == 0 and len(res.stdout) > 1000:
             with Image.open(io.BytesIO(res.stdout)) as img:
                 img.load()
-                return _finish(img)
+                return _finish(img, full)
     raise NotAnImage("no embedded preview")
 
 
-def _via_imagemagick(path: Path) -> bytes:
+def _via_imagemagick(path: Path, full: bool = False) -> bytes:
     exe = shutil.which("magick") or shutil.which("convert")
     if not exe:
         raise NotAnImage("ImageMagick not installed")
@@ -118,11 +155,12 @@ def _via_imagemagick(path: Path) -> bytes:
             raise NotAnImage(res.stderr.decode(errors="replace")[:300])
         with Image.open(out) as img:
             img.load()
-            return _finish(img)
+            return _finish(img, full)
 
 
-def make_preview(path: Path) -> bytes:
-    """Return a JPEG preview of any image file, or raise NotAnImage."""
+def make_preview(path: Path, full: bool = False) -> bytes:
+    """Return a JPEG of any image file, or raise NotAnImage. The default size is exactly
+    what Claude processes; `full` keeps the full resolution (up to FULL_MAX_EDGE) for zooming."""
     ext = path.suffix.lower().lstrip(".")
     chain = [_via_pillow, _via_rawpy, _via_exiftool_preview, _via_imagemagick]
     if ext in RAW_EXTENSIONS:  # Pillow would read only the tiny TIFF thumbnail of many RAWs
@@ -130,7 +168,7 @@ def make_preview(path: Path) -> bytes:
     errors = []
     for fn in chain:
         try:
-            return fn(path)
+            return fn(path, full)
         except Exception as e:  # each decoder fails in its own way; try the next one
             errors.append(f"{fn.__name__}: {e}")
     raise NotAnImage("; ".join(errors))
