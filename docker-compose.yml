@@ -1,0 +1,14 @@
+services:
+  web:
+    build: .
+    ports:
+      - "${HOST_PORT:-8000}:8000"
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-opus-5-5}
+    volumes:
+      - images:/data
+    restart: unless-stopped
+
+volumes:
+  images:

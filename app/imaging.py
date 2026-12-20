@@ -1,0 +1,205 @@
+"""Decode any image format into a JPEG preview, and read/write standard keyword tags.
+
+Tags are stored in the standard places photo software reads:
+  * XMP  dc:subject   (Lightroom, Bridge, digiKam, darktable, Apple/Google Photos imports)
+  * IPTC Keywords     (older tools; only for formats that carry IPTC, e.g. JPEG/TIFF/PSD)
+For formats exiftool cannot write into (BMP, ICO, TGA, SVG, ...), tags go into an
+XMP sidecar file next to the image (photo.bmp -> photo.xmp), the usual convention.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+from PIL import Image, ImageOps
+
+try:  # HEIC / HEIF (iPhone photos)
+    from pillow_heif import register_heif_opener
+
+    register_heif_opener()
+except ImportError:  # pragma: no cover
+    pass
+
+try:  # JPEG XL
+    import pillow_jxl  # noqa: F401
+except ImportError:  # pragma: no cover
+    pass
+
+Image.MAX_IMAGE_PIXELS = 400_000_000  # big panoramas are fine, decompression bombs are not
+
+PREVIEW_MAX_EDGE = 1568  # Claude's vision sweet spot; also plenty for the on-screen preview
+
+# Extensions exiftool can embed XMP into (subset of `exiftool -listwf` relevant to images).
+EXIFTOOL_WRITABLE = {
+    "jpg", "jpeg", "jpe", "jpf", "jpx", "jp2", "j2k", "jph", "jpm", "jxl", "png", "apng",
+    "gif", "webp", "tif", "tiff", "heic", "heif", "hif", "avif", "psd", "psb", "dng",
+    "cr2", "cr3", "crw", "nef", "nrw", "arw", "sr2", "orf", "rw2", "raf", "pef", "srw",
+    "erf", "mef", "mos", "mrw", "x3f", "iiq", "3fr", "raw", "rwl", "gpr", "jxr", "hdp",
+    "wdp", "mpo", "jng", "mng", "pbm", "pgm", "ppm", "eps", "ai", "flif",
+}
+# Formats that also carry legacy IPTC Keywords.
+IPTC_CAPABLE = {"jpg", "jpeg", "jpe", "tif", "tiff", "psd", "psb", "dng"}
+
+RAW_EXTENSIONS = {
+    "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2", "orf", "rw2", "raf",
+    "pef", "srw", "erf", "mef", "mos", "mrw", "x3f", "iiq", "3fr", "raw", "rwl", "kdc", "dcr",
+}
+
+
+class NotAnImage(Exception):
+    pass
+
+
+def _finish(img: Image.Image) -> bytes:
+    img = ImageOps.exif_transpose(img)
+    if img.mode in ("RGBA", "LA", "P", "PA"):
+        img = img.convert("RGBA")
+        bg = Image.new("RGB", img.size, (255, 255, 255))
+        bg.paste(img, mask=img.split()[-1])
+        img = bg
+    elif img.mode != "RGB":
+        img = img.convert("RGB")
+    img.thumbnail((PREVIEW_MAX_EDGE, PREVIEW_MAX_EDGE), Image.LANCZOS)
+    out = io.BytesIO()
+    img.save(out, "JPEG", quality=88, optimize=True)
+    return out.getvalue()
+
+
+def _via_pillow(path: Path) -> bytes:
+    with Image.open(path) as img:
+        img.seek(0)  # first frame of GIF / multi-page TIFF / ICO
+        img.load()
+        return _finish(img)
+
+
+def _via_rawpy(path: Path) -> bytes:
+    import rawpy
+
+    with rawpy.imread(str(path)) as raw:
+        try:
+            thumb = raw.extract_thumb()
+            if thumb.format == rawpy.ThumbFormat.JPEG:
+                with Image.open(io.BytesIO(thumb.data)) as img:
+                    img.load()
+                    return _finish(img)
+        except (rawpy.LibRawNoThumbnailError, rawpy.LibRawUnsupportedThumbnailError):
+            pass
+        rgb = raw.postprocess(use_camera_wb=True, half_size=True)
+    return _finish(Image.fromarray(rgb))
+
+
+def _via_exiftool_preview(path: Path) -> bytes:
+    for tag in ("JpgFromRaw", "PreviewImage", "ThumbnailImage"):
+        res = subprocess.run(
+            ["exiftool", "-b", f"-{tag}", str(path)], capture_output=True, timeout=60
+        )
+        if res.returncode == 0 and len(res.stdout) > 1000:
+            with Image.open(io.BytesIO(res.stdout)) as img:
+                img.load()
+                return _finish(img)
+    raise NotAnImage("no embedded preview")
+
+
+def _via_imagemagick(path: Path) -> bytes:
+    exe = shutil.which("magick") or shutil.which("convert")
+    if not exe:
+        raise NotAnImage("ImageMagick not installed")
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "out.png"
+        res = subprocess.run(
+            [exe, f"{path}[0]", "-auto-orient", str(out)], capture_output=True, timeout=120
+        )
+        if res.returncode != 0 or not out.exists():
+            raise NotAnImage(res.stderr.decode(errors="replace")[:300])
+        with Image.open(out) as img:
+            img.load()
+            return _finish(img)
+
+
+def make_preview(path: Path) -> bytes:
+    """Return a JPEG preview of any image file, or raise NotAnImage."""
+    ext = path.suffix.lower().lstrip(".")
+    chain = [_via_pillow, _via_rawpy, _via_exiftool_preview, _via_imagemagick]
+    if ext in RAW_EXTENSIONS:  # Pillow would read only the tiny TIFF thumbnail of many RAWs
+        chain = [_via_rawpy, _via_exiftool_preview, _via_pillow, _via_imagemagick]
+    errors = []
+    for fn in chain:
+        try:
+            return fn(path)
+        except Exception as e:  # each decoder fails in its own way; try the next one
+            errors.append(f"{fn.__name__}: {e}")
+    raise NotAnImage("; ".join(errors))
+
+
+# ---------------------------------------------------------------- tags (metadata)
+
+
+def sidecar_path(path: Path) -> Path:
+    return path.with_suffix(".xmp")
+
+
+def embeds_tags(path: Path) -> bool:
+    return path.suffix.lower().lstrip(".") in EXIFTOOL_WRITABLE
+
+
+def read_tags(path: Path) -> list[str]:
+    """Keywords already on the image (embedded XMP/IPTC, or its sidecar)."""
+    target = path if embeds_tags(path) else sidecar_path(path)
+    if not target.exists():
+        return []
+    res = subprocess.run(
+        ["exiftool", "-j", "-XMP-dc:Subject", "-IPTC:Keywords", str(target)],
+        capture_output=True, timeout=60,
+    )
+    if res.returncode != 0:
+        return []
+    try:
+        data = json.loads(res.stdout)[0]
+    except (ValueError, IndexError):
+        return []
+    tags: list[str] = []
+    for key in ("Subject", "Keywords"):
+        val = data.get(key)
+        if val is None:
+            continue
+        for t in val if isinstance(val, list) else [val]:
+            t = str(t).strip()
+            if t and t.lower() not in {x.lower() for x in tags}:
+                tags.append(t)
+    return tags
+
+
+def write_tags(path: Path, tags: list[str]) -> dict:
+    """Replace the image's keyword list with `tags`. Returns where they were written."""
+    ext = path.suffix.lower().lstrip(".")
+    embedded = embeds_tags(path)
+    target = path if embedded else sidecar_path(path)
+
+    fields = ["XMP-dc:Subject"]
+    if embedded and ext in IPTC_CAPABLE:
+        fields.append("IPTC:Keywords")
+    args = ["exiftool", "-overwrite_original", "-m", "-charset", "iptc=UTF8"]
+    if "IPTC:Keywords" in fields:
+        args.append("-IPTC:CodedCharacterSet=UTF8")
+    # Repeated `-TAG=value` replaces a list tag with exactly these values;
+    # a lone `-TAG=` clears it. (`-TAG=` followed by `-TAG+=` would append instead.)
+    for field in fields:
+        if tags:
+            args += [f"-{field}={t}" for t in tags]
+        else:
+            args.append(f"-{field}=")
+
+    if not embedded and not target.exists():
+        # exiftool creates a fresh XMP sidecar when the target ends in .xmp
+        args = [a for a in args if a != "-overwrite_original"]
+    args.append(str(target))
+
+    res = subprocess.run(args, capture_output=True, timeout=120)
+    if res.returncode != 0:
+        raise RuntimeError(res.stderr.decode(errors="replace").strip() or "exiftool failed")
+    return {"fields": fields, "location": "embedded" if embedded else "sidecar", "file": target.name}

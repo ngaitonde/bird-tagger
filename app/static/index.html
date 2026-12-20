@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bird Tagger</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Bird Tagger</h1>
+  <p class="sub">Upload a photo. Claude looks for birds and suggests tags. You choose which ones to save.</p>
+</header>
+
+<main>
+  <section id="upload-view">
+    <label id="drop" for="file-input">
+      <input id="file-input" type="file"
+        accept="image/*,.heic,.heif,.avif,.jxl,.webp,.tif,.tiff,.bmp,.ico,.tga,.psd,.svg,.jp2,.dng,.cr2,.cr3,.crw,.nef,.nrw,.arw,.srf,.sr2,.orf,.rw2,.raf,.pef,.srw,.erf,.raw,.rwl,.3fr,.iiq,.x3f,.mos,.mrw,.kdc,.dcr">
+      <span class="drop-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0-4 4m4-4 4 4"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+      </span>
+      <strong>Drop a picture here or click to choose</strong>
+      <span class="muted">Any image type: JPEG, PNG, HEIC, WebP, AVIF, TIFF, GIF, BMP, camera RAW…</span>
+    </label>
+  </section>
+
+  <section id="work-view" hidden>
+    <div class="photo">
+      <img id="preview" alt="Uploaded picture">
+      <div id="busy" class="busy" hidden><div class="spinner"></div><span id="busy-text">Looking for birds…</span></div>
+      <p class="filename" id="filename"></p>
+    </div>
+
+    <div class="panel">
+      <div id="verdict" class="verdict" hidden></div>
+      <div id="error" class="error" hidden></div>
+
+      <div id="suggest-block" hidden>
+        <div class="block-head">
+          <h2>Suggested tags</h2>
+          <button type="button" class="link" id="select-high">Select all high</button>
+        </div>
+        <p class="muted small">Ranked from high to low confidence. Nothing is saved until you pick tags and press Save.</p>
+        <ul id="suggestions" class="suggestions"></ul>
+        <button type="button" id="save" class="primary" disabled>Save selected tags</button>
+      </div>
+
+      <div class="saved-block">
+        <h2>Tags saved on this image</h2>
+        <div id="saved" class="chips"></div>
+        <p id="saved-where" class="muted small"></p>
+        <div class="downloads" id="downloads"></div>
+      </div>
+
+      <button type="button" id="another" class="secondary">Upload another picture</button>
+    </div>
+  </section>
+
+  <section id="recent-block" hidden>
+    <h2>Recent uploads</h2>
+    <div id="recent" class="recent"></div>
+  </section>
+</main>
+
+<div id="toast" class="toast" role="status" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

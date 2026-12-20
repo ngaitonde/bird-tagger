@@ -1,0 +1,8 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+anthropic>=2.23
+pillow>=11.3
+pillow-heif>=0.18
+pillow-jxl-plugin>=1.3
+rawpy>=0.24
